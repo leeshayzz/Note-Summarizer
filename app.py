@@ -2,6 +2,7 @@ import streamlit as st
 import nltk
 from text_summarizer import TextSummarizer
 from file_parser import FileParser
+from keyword_analyzer import KeywordAnalyzer
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -93,6 +94,8 @@ def main():
         st.session_state.important_sentences = []
     if 'last_uploaded_file' not in st.session_state:
         st.session_state.last_uploaded_file = None
+    if 'keyword_analysis' not in st.session_state:
+        st.session_state.keyword_analysis = None
     
     # Input section
     st.header("📄 Input Text")
@@ -129,9 +132,10 @@ def main():
                         st.session_state.text_content = text_content
                         st.session_state.last_uploaded_file = file_id
                         
-                        # Clear previous summary when new file is uploaded
+                        # Clear previous analysis when new file is uploaded
                         st.session_state.summary = ""
                         st.session_state.important_sentences = []
+                        st.session_state.keyword_analysis = None
                         
                         # Show file info
                         file_info = f"**{uploaded_file.name}** processed successfully!"
@@ -189,6 +193,7 @@ def main():
         if st.button("🔍 Generate Summary", type="primary"):
             with st.spinner("Analyzing text and generating summary..."):
                 try:
+                    # Generate summary
                     summarizer = TextSummarizer()
                     summary, important_sentences = summarizer.summarize(
                         st.session_state.text_content, 
@@ -196,7 +201,17 @@ def main():
                     )
                     st.session_state.summary = summary
                     st.session_state.important_sentences = important_sentences
-                    st.success("Summary generated successfully!")
+                    
+                    # Perform keyword analysis
+                    keyword_analyzer = KeywordAnalyzer()
+                    keyword_analysis = keyword_analyzer.analyze_text(
+                        st.session_state.text_content,
+                        num_keywords=10,
+                        num_topics=3
+                    )
+                    st.session_state.keyword_analysis = keyword_analysis
+                    
+                    st.success("Summary and keyword analysis completed successfully!")
                 except Exception as e:
                     st.error(f"Error generating summary: {str(e)}")
         
@@ -256,6 +271,90 @@ def main():
             
             with stat_col3:
                 st.metric("Compression Ratio", f"{compression_ratio:.1f}%")
+            
+            # Keyword Analysis section
+            if st.session_state.keyword_analysis:
+                st.header("🔑 Keyword Analysis")
+                
+                # Create tabs for different analysis views
+                keyword_tab, topic_tab = st.tabs(["📋 Keywords", "🎯 Topics"])
+                
+                with keyword_tab:
+                    st.subheader("📈 Top Keywords")
+                    
+                    # Display combined keywords
+                    keywords = st.session_state.keyword_analysis['keywords']['combined']
+                    if keywords:
+                        # Create keyword display in columns
+                        keyword_cols = st.columns(2)
+                        
+                        for i, (keyword, score) in enumerate(keywords[:10]):
+                            col_idx = i % 2
+                            with keyword_cols[col_idx]:
+                                # Display keyword with score bar
+                                st.metric(
+                                    label=keyword.title(),
+                                    value=f"{score:.3f}",
+                                    help=f"Importance score: {score:.3f}"
+                                )
+                    else:
+                        st.info("No keywords extracted")
+                    
+                    # Keyword extraction method comparison
+                    with st.expander("🔍 View Different Extraction Methods"):
+                        method_col1, method_col2 = st.columns(2)
+                        
+                        with method_col1:
+                            st.write("**Frequency-based Keywords:**")
+                            freq_keywords = st.session_state.keyword_analysis['keywords']['frequency']
+                            for keyword, freq in freq_keywords[:5]:
+                                st.write(f"• {keyword} ({freq})")
+                        
+                        with method_col2:
+                            st.write("**TF-IDF Keywords:**")
+                            tfidf_keywords = st.session_state.keyword_analysis['keywords']['tfidf']
+                            for keyword, score in tfidf_keywords[:5]:
+                                st.write(f"• {keyword} ({score:.3f})")
+                
+                with topic_tab:
+                    st.subheader("🎯 Topic Analysis")
+                    
+                    topics = st.session_state.keyword_analysis['topics']
+                    if topics:
+                        for topic in topics:
+                            with st.expander(f"**{topic['description']}**"):
+                                st.write("**Key terms:**")
+                                topic_keywords = topic['keywords']
+                                
+                                # Display topic keywords in a nice format
+                                keyword_text = " • ".join([kw[0] for kw in topic_keywords[:5]])
+                                st.write(keyword_text)
+                                
+                                # Show detailed scores
+                                st.write("**Detailed scores:**")
+                                for keyword, score in topic_keywords:
+                                    st.write(f"- {keyword}: {score:.4f}")
+                    else:
+                        st.info("No topics identified")
+                
+                # Text Analysis Statistics
+                stats = st.session_state.keyword_analysis['statistics']
+                st.subheader("📊 Text Analysis Statistics")
+                
+                stats_col1, stats_col2, stats_col3 = st.columns(3)
+                
+                with stats_col1:
+                    st.metric("Total Words", stats['total_words'])
+                
+                with stats_col2:
+                    st.metric("Unique Words", stats['unique_words'])
+                
+                with stats_col3:
+                    if stats['total_words'] > 0:
+                        uniqueness = (stats['unique_words'] / stats['total_words']) * 100
+                        st.metric("Vocabulary Richness", f"{uniqueness:.1f}%")
+                    else:
+                        st.metric("Vocabulary Richness", "0%")
             
             # Export section
             st.header("💾 Export Options")
