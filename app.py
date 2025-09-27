@@ -1,7 +1,7 @@
 import streamlit as st
 import nltk
-import os
 from text_summarizer import TextSummarizer
+from file_parser import FileParser
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -91,6 +91,8 @@ def main():
         st.session_state.summary = ""
     if 'important_sentences' not in st.session_state:
         st.session_state.important_sentences = []
+    if 'last_uploaded_file' not in st.session_state:
+        st.session_state.last_uploaded_file = None
     
     # Input section
     st.header("📄 Input Text")
@@ -99,20 +101,58 @@ def main():
     col1, col2 = st.columns([1, 1])
     
     with col1:
-        st.subheader("Upload Text File")
+        st.subheader("Upload Document")
+        
+        # Initialize file parser
+        file_parser = FileParser()
+        supported_formats = file_parser.get_supported_formats()
+        format_descriptions = file_parser.get_format_descriptions()
+        
+        # Create help text with supported formats
+        help_text = "Supported formats:\n" + "\n".join([f"• {ext.upper()}: {desc}" for ext, desc in format_descriptions.items()])
+        
         uploaded_file = st.file_uploader(
-            "Choose a .txt file",
-            type=['txt'],
-            help="Upload a plain text file for summarization"
+            "Choose a document file",
+            type=supported_formats,
+            help=help_text
         )
         
         if uploaded_file is not None:
-            try:
-                text_content = uploaded_file.read().decode('utf-8')
-                st.session_state.text_content = text_content
-                st.success(f"File uploaded successfully! ({len(text_content)} characters)")
-            except Exception as e:
-                st.error(f"Error reading file: {str(e)}")
+            # Create a unique identifier for the file to prevent reprocessing on reruns
+            file_id = f"{uploaded_file.name}_{uploaded_file.size}"
+            
+            # Only process if this is a new file
+            if st.session_state.last_uploaded_file != file_id:
+                try:
+                    with st.spinner(f"Processing {uploaded_file.name}..."):
+                        text_content = file_parser.parse_file(uploaded_file)
+                        st.session_state.text_content = text_content
+                        st.session_state.last_uploaded_file = file_id
+                        
+                        # Clear previous summary when new file is uploaded
+                        st.session_state.summary = ""
+                        st.session_state.important_sentences = []
+                        
+                        # Show file info
+                        file_info = f"**{uploaded_file.name}** processed successfully!"
+                        file_info += f"\n- File type: {uploaded_file.name.split('.')[-1].upper()}"
+                        file_info += f"\n- Content length: {len(text_content):,} characters"
+                        file_info += f"\n- Word count: ~{len(text_content.split()):,} words"
+                        
+                        st.success(file_info)
+                        
+                except Exception as e:
+                    st.error(f"Error processing file: {str(e)}")
+                    st.info("Please ensure your file is not corrupted and contains readable text.")
+            else:
+                # File already processed, just show info
+                if st.session_state.text_content:
+                    file_info = f"**{uploaded_file.name}** (already loaded)"
+                    file_info += f"\n- File type: {uploaded_file.name.split('.')[-1].upper()}"
+                    file_info += f"\n- Content length: {len(st.session_state.text_content):,} characters"
+                    file_info += f"\n- Word count: ~{len(st.session_state.text_content.split()):,} words"
+                    
+                    st.info(file_info)
     
     with col2:
         st.subheader("Paste Text")
