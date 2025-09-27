@@ -1,0 +1,264 @@
+import streamlit as st
+import nltk
+import os
+from text_summarizer import TextSummarizer
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import inch
+import io
+
+# Download required NLTK data
+try:
+    nltk.data.find('tokenizers/punkt')
+except LookupError:
+    nltk.download('punkt')
+
+try:
+    nltk.data.find('corpora/stopwords')
+except LookupError:
+    nltk.download('stopwords')
+
+def generate_pdf(original_text, summary_text):
+    """Generate PDF with original text and summary"""
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=letter,
+                          rightMargin=72, leftMargin=72,
+                          topMargin=72, bottomMargin=18)
+    
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=16,
+        spaceAfter=30,
+    )
+    
+    heading_style = ParagraphStyle(
+        'CustomHeading',
+        parent=styles['Heading2'],
+        fontSize=14,
+        spaceAfter=12,
+    )
+    
+    story = []
+    
+    # Title
+    story.append(Paragraph("AI Note Summarizer Report", title_style))
+    story.append(Spacer(1, 12))
+    
+    # Summary section
+    story.append(Paragraph("Summary", heading_style))
+    summary_para = Paragraph(summary_text.replace('\n', '<br/>'), styles['Normal'])
+    story.append(summary_para)
+    story.append(Spacer(1, 20))
+    
+    # Original text section
+    story.append(Paragraph("Original Text", heading_style))
+    original_para = Paragraph(original_text.replace('\n', '<br/>'), styles['Normal'])
+    story.append(original_para)
+    
+    doc.build(story)
+    buffer.seek(0)
+    return buffer
+
+def highlight_sentences(text, important_sentences):
+    """Highlight important sentences in the text"""
+    highlighted_text = text
+    for sentence in important_sentences:
+        sentence_clean = sentence.strip()
+        if sentence_clean in highlighted_text:
+            highlighted_text = highlighted_text.replace(
+                sentence_clean, 
+                f"**{sentence_clean}**"
+            )
+    return highlighted_text
+
+def main():
+    st.set_page_config(
+        page_title="AI Note Summarizer",
+        page_icon="📝",
+        layout="wide"
+    )
+    
+    st.title("📝 AI Note Summarizer")
+    st.markdown("*Upload a text file or paste your content to generate an extractive summary*")
+    
+    # Initialize session state
+    if 'text_content' not in st.session_state:
+        st.session_state.text_content = ""
+    if 'summary' not in st.session_state:
+        st.session_state.summary = ""
+    if 'important_sentences' not in st.session_state:
+        st.session_state.important_sentences = []
+    
+    # Input section
+    st.header("📄 Input Text")
+    
+    # Create two columns for input options
+    col1, col2 = st.columns([1, 1])
+    
+    with col1:
+        st.subheader("Upload Text File")
+        uploaded_file = st.file_uploader(
+            "Choose a .txt file",
+            type=['txt'],
+            help="Upload a plain text file for summarization"
+        )
+        
+        if uploaded_file is not None:
+            try:
+                text_content = uploaded_file.read().decode('utf-8')
+                st.session_state.text_content = text_content
+                st.success(f"File uploaded successfully! ({len(text_content)} characters)")
+            except Exception as e:
+                st.error(f"Error reading file: {str(e)}")
+    
+    with col2:
+        st.subheader("Paste Text")
+        pasted_text = st.text_area(
+            "Or paste your text here:",
+            height=200,
+            placeholder="Paste your text content here...",
+            help="You can paste text directly instead of uploading a file"
+        )
+        
+        if pasted_text:
+            st.session_state.text_content = pasted_text
+    
+    # Processing section
+    if st.session_state.text_content:
+        st.header("⚙️ Summarization Settings")
+        
+        # Summary length slider
+        summary_length = st.slider(
+            "Summary Length",
+            min_value=0.1,
+            max_value=0.5,
+            value=0.3,
+            step=0.05,
+            format="%.0f%%",
+            help="Select what percentage of the original text to include in the summary"
+        )
+        
+        # Convert to percentage for display
+        summary_percentage = int(summary_length * 100)
+        st.write(f"Summary will contain approximately **{summary_percentage}%** of the original text")
+        
+        # Generate summary button
+        if st.button("🔍 Generate Summary", type="primary"):
+            with st.spinner("Analyzing text and generating summary..."):
+                try:
+                    summarizer = TextSummarizer()
+                    summary, important_sentences = summarizer.summarize(
+                        st.session_state.text_content, 
+                        summary_ratio=summary_length
+                    )
+                    st.session_state.summary = summary
+                    st.session_state.important_sentences = important_sentences
+                    st.success("Summary generated successfully!")
+                except Exception as e:
+                    st.error(f"Error generating summary: {str(e)}")
+        
+        # Display results
+        if st.session_state.summary:
+            st.header("📊 Results")
+            
+            # Toggle for highlighting
+            highlight_toggle = st.checkbox(
+                "🖍️ Highlight important sentences in original text",
+                help="Shows which sentences were selected for the summary"
+            )
+            
+            # Create two columns for side-by-side display
+            col1, col2 = st.columns([1, 1])
+            
+            with col1:
+                st.subheader("📝 Original Text")
+                if highlight_toggle:
+                    highlighted_text = highlight_sentences(
+                        st.session_state.text_content,
+                        st.session_state.important_sentences
+                    )
+                    st.markdown(highlighted_text)
+                else:
+                    st.text_area(
+                        "",
+                        value=st.session_state.text_content,
+                        height=400,
+                        disabled=True,
+                        key="original_display"
+                    )
+            
+            with col2:
+                st.subheader("✨ Generated Summary")
+                st.text_area(
+                    "",
+                    value=st.session_state.summary,
+                    height=400,
+                    disabled=True,
+                    key="summary_display"
+                )
+            
+            # Statistics
+            st.subheader("📈 Summary Statistics")
+            original_word_count = len(st.session_state.text_content.split())
+            summary_word_count = len(st.session_state.summary.split())
+            compression_ratio = (summary_word_count / original_word_count) * 100 if original_word_count > 0 else 0
+            
+            stat_col1, stat_col2, stat_col3 = st.columns(3)
+            
+            with stat_col1:
+                st.metric("Original Words", original_word_count)
+            
+            with stat_col2:
+                st.metric("Summary Words", summary_word_count)
+            
+            with stat_col3:
+                st.metric("Compression Ratio", f"{compression_ratio:.1f}%")
+            
+            # Export section
+            st.header("💾 Export Options")
+            
+            export_col1, export_col2 = st.columns(2)
+            
+            with export_col1:
+                # Text export
+                st.download_button(
+                    label="📄 Download as Text (.txt)",
+                    data=st.session_state.summary,
+                    file_name="summary.txt",
+                    mime="text/plain",
+                    help="Download the summary as a plain text file"
+                )
+            
+            with export_col2:
+                # PDF export
+                try:
+                    pdf_buffer = generate_pdf(st.session_state.text_content, st.session_state.summary)
+                    st.download_button(
+                        label="📑 Download as PDF (.pdf)",
+                        data=pdf_buffer.getvalue(),
+                        file_name="summary_report.pdf",
+                        mime="application/pdf",
+                        help="Download a formatted PDF with both original text and summary"
+                    )
+                except Exception as e:
+                    st.error(f"Error generating PDF: {str(e)}")
+    
+    else:
+        st.info("👆 Please upload a text file or paste some content to get started!")
+    
+    # Footer
+    st.markdown("---")
+    st.markdown(
+        """
+        <div style='text-align: center; color: #666666; font-size: 14px;'>
+            Built with ❤️ using Streamlit | AI Note Summarizer
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+if __name__ == "__main__":
+    main()
