@@ -4,6 +4,7 @@ from text_summarizer import TextSummarizer
 from file_parser import FileParser
 from keyword_analyzer import KeywordAnalyzer
 from quality_metrics import QualityMetrics
+from abstractive_summarizer import AbstractiveSummarizer
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -178,6 +179,32 @@ def main():
     if st.session_state.text_content:
         st.header("⚙️ Summarization Settings")
         
+        # Summarization method selection
+        summarization_method = st.selectbox(
+            "Summarization Method",
+            options=["Extractive (Basic)", "Extractive (Advanced)"],
+            index=1,
+            help="Choose between basic extractive summarization or advanced algorithms"
+        )
+        
+        # Algorithm selection for advanced method
+        algorithm = "Auto-select"  # Default value
+        if "Advanced" in summarization_method:
+            algorithm = st.selectbox(
+                "Algorithm",
+                options=["Auto-select", "TextRank", "Centroid-based"],
+                index=0,
+                help="Choose the summarization algorithm (Auto-select adapts to text characteristics)"
+            )
+            
+            # Show algorithm info
+            if algorithm != "Auto-select":
+                abs_summarizer = AbstractiveSummarizer()
+                algorithms_info = abs_summarizer.get_available_algorithms()
+                algo_key = algorithm.lower().replace("-", "").replace(" ", "")
+                if algo_key in algorithms_info:
+                    st.info(f"**{algorithms_info[algo_key]['name']}**: {algorithms_info[algo_key]['description']}")
+        
         # Summary length slider
         summary_length = st.slider(
             "Summary Length",
@@ -197,12 +224,33 @@ def main():
         if st.button("🔍 Generate Summary", type="primary"):
             with st.spinner("Analyzing text and generating summary..."):
                 try:
-                    # Generate summary
-                    summarizer = TextSummarizer()
-                    summary, important_sentences = summarizer.summarize(
-                        st.session_state.text_content, 
-                        summary_ratio=summary_length
-                    )
+                    # Choose summarization method
+                    if "Basic" in summarization_method:
+                        # Use basic extractive summarization
+                        summarizer = TextSummarizer()
+                        summary, important_sentences = summarizer.summarize(
+                            st.session_state.text_content, 
+                            summary_ratio=summary_length
+                        )
+                    else:
+                        # Use advanced extractive summarization
+                        advanced_summarizer = AbstractiveSummarizer()
+                        
+                        # Map UI algorithm names to internal names
+                        algorithm_mapping = {
+                            "Auto-select": "auto",
+                            "TextRank": "textrank",
+                            "Centroid-based": "centroid"
+                        }
+                        
+                        selected_algorithm = algorithm_mapping.get(algorithm, "auto")
+                        
+                        summary, important_sentences = advanced_summarizer.summarize(
+                            st.session_state.text_content,
+                            summary_ratio=summary_length,
+                            algorithm=selected_algorithm
+                        )
+                    
                     st.session_state.summary = summary
                     st.session_state.important_sentences = important_sentences
                     
