@@ -3,6 +3,7 @@ import nltk
 from text_summarizer import TextSummarizer
 from file_parser import FileParser
 from keyword_analyzer import KeywordAnalyzer
+from quality_metrics import QualityMetrics
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -96,6 +97,8 @@ def main():
         st.session_state.last_uploaded_file = None
     if 'keyword_analysis' not in st.session_state:
         st.session_state.keyword_analysis = None
+    if 'quality_analysis' not in st.session_state:
+        st.session_state.quality_analysis = None
     
     # Input section
     st.header("📄 Input Text")
@@ -136,6 +139,7 @@ def main():
                         st.session_state.summary = ""
                         st.session_state.important_sentences = []
                         st.session_state.keyword_analysis = None
+                        st.session_state.quality_analysis = None
                         
                         # Show file info
                         file_info = f"**{uploaded_file.name}** processed successfully!"
@@ -211,7 +215,24 @@ def main():
                     )
                     st.session_state.keyword_analysis = keyword_analysis
                     
-                    st.success("Summary and keyword analysis completed successfully!")
+                    # Perform quality analysis
+                    quality_analyzer = QualityMetrics()
+                    original_quality = quality_analyzer.analyze_text_quality(
+                        st.session_state.text_content, 
+                        is_summary=False
+                    )
+                    summary_quality = quality_analyzer.analyze_text_quality(
+                        summary, 
+                        is_summary=True, 
+                        original_text=st.session_state.text_content
+                    )
+                    
+                    st.session_state.quality_analysis = {
+                        'original': original_quality,
+                        'summary': summary_quality
+                    }
+                    
+                    st.success("Summary, keyword analysis, and quality metrics completed successfully!")
                 except Exception as e:
                     st.error(f"Error generating summary: {str(e)}")
         
@@ -355,6 +376,194 @@ def main():
                         st.metric("Vocabulary Richness", f"{uniqueness:.1f}%")
                     else:
                         st.metric("Vocabulary Richness", "0%")
+            
+            # Quality Metrics section
+            if st.session_state.quality_analysis:
+                st.header("📊 Quality Metrics")
+                
+                # Create tabs for original text and summary analysis
+                original_tab, summary_tab, comparison_tab = st.tabs(["📄 Original Text", "✨ Summary", "⚖️ Comparison"])
+                
+                with original_tab:
+                    original_quality = st.session_state.quality_analysis['original']
+                    
+                    st.subheader("📖 Readability Analysis")
+                    
+                    # Readability scores in columns
+                    read_col1, read_col2, read_col3 = st.columns(3)
+                    
+                    with read_col1:
+                        flesch_score = original_quality['readability']['flesch_reading_ease']
+                        st.metric("Flesch Reading Ease", f"{flesch_score:.1f}")
+                    
+                    with read_col2:
+                        fk_grade = original_quality['readability']['flesch_kincaid_grade']
+                        st.metric("Grade Level", f"{fk_grade:.1f}")
+                    
+                    with read_col3:
+                        interpretation = original_quality['readability']['interpretation']
+                        st.metric("Difficulty", interpretation['level'])
+                    
+                    # Readability interpretation
+                    st.info(f"**{interpretation['level']}** - {interpretation['description']}")
+                    
+                    st.subheader("🔍 Text Complexity")
+                    
+                    complexity = original_quality['complexity']
+                    
+                    # Complexity metrics in columns
+                    comp_col1, comp_col2 = st.columns(2)
+                    
+                    with comp_col1:
+                        st.metric("Avg. Sentence Length", f"{complexity['avg_sentence_length']:.1f} words")
+                        st.metric("Avg. Word Length", f"{complexity['avg_word_length']:.1f} letters")
+                        st.metric("Avg. Syllables per Word", f"{complexity['avg_syllables_per_word']:.2f}")
+                    
+                    with comp_col2:
+                        st.metric("Complex Words", f"{complexity['complex_words_ratio']:.1%}")
+                        st.metric("Lexical Diversity", f"{complexity['lexical_diversity']:.3f}")
+                        
+                        # Complexity interpretation
+                        if complexity['complex_words_ratio'] > 0.15:
+                            st.warning("High complexity - many difficult words")
+                        elif complexity['complex_words_ratio'] > 0.10:
+                            st.info("Moderate complexity")
+                        else:
+                            st.success("Low complexity - easier to read")
+                
+                with summary_tab:
+                    summary_quality = st.session_state.quality_analysis['summary']
+                    
+                    st.subheader("📖 Summary Readability")
+                    
+                    # Summary readability scores
+                    summ_read_col1, summ_read_col2, summ_read_col3 = st.columns(3)
+                    
+                    with summ_read_col1:
+                        summ_flesch = summary_quality['readability']['flesch_reading_ease']
+                        st.metric("Flesch Reading Ease", f"{summ_flesch:.1f}")
+                    
+                    with summ_read_col2:
+                        summ_fk_grade = summary_quality['readability']['flesch_kincaid_grade']
+                        st.metric("Grade Level", f"{summ_fk_grade:.1f}")
+                    
+                    with summ_read_col3:
+                        summ_interpretation = summary_quality['readability']['interpretation']
+                        st.metric("Difficulty", summ_interpretation['level'])
+                    
+                    # Summary interpretation
+                    st.info(f"**{summ_interpretation['level']}** - {summ_interpretation['description']}")
+                    
+                    # Summary quality metrics
+                    if summary_quality['summary_quality']:
+                        st.subheader("🎯 Summary Quality")
+                        
+                        sq = summary_quality['summary_quality']
+                        
+                        # Quality metrics in columns
+                        qual_col1, qual_col2 = st.columns(2)
+                        
+                        with qual_col1:
+                            st.metric("Compression Ratio", f"{sq['compression_ratio']:.1%}")
+                            st.metric("Word Coverage", f"{sq['word_coverage']:.1%}")
+                            st.metric("Vocabulary Overlap", f"{sq['vocabulary_overlap']:.1%}")
+                        
+                        with qual_col2:
+                            st.metric("Content Preservation", f"{sq['content_preservation']:.1%}")
+                            
+                            # Quality assessment
+                            content_score = sq['content_preservation']
+                            if content_score > 0.7:
+                                st.success("Excellent content preservation")
+                            elif content_score > 0.5:
+                                st.info("Good content preservation")
+                            elif content_score > 0.3:
+                                st.warning("Moderate content preservation")
+                            else:
+                                st.error("Low content preservation")
+                
+                with comparison_tab:
+                    st.subheader("📊 Original vs Summary Comparison")
+                    
+                    # Readability comparison
+                    orig_flesch = original_quality['readability']['flesch_reading_ease']
+                    summ_flesch = summary_quality['readability']['flesch_reading_ease']
+                    flesch_diff = summ_flesch - orig_flesch
+                    
+                    orig_grade = original_quality['readability']['flesch_kincaid_grade']
+                    summ_grade = summary_quality['readability']['flesch_kincaid_grade']
+                    grade_diff = summ_grade - orig_grade
+                    
+                    comp_metric_col1, comp_metric_col2 = st.columns(2)
+                    
+                    with comp_metric_col1:
+                        st.metric(
+                            "Readability Change", 
+                            f"{flesch_diff:+.1f}",
+                            help="Positive = summary is easier to read"
+                        )
+                        
+                        if flesch_diff > 5:
+                            st.success("Summary is significantly easier to read")
+                        elif flesch_diff > 0:
+                            st.info("Summary is easier to read")
+                        elif flesch_diff > -5:
+                            st.info("Similar readability")
+                        else:
+                            st.warning("Summary is harder to read")
+                    
+                    with comp_metric_col2:
+                        st.metric(
+                            "Grade Level Change", 
+                            f"{grade_diff:+.1f}",
+                            help="Negative = summary requires lower grade level"
+                        )
+                    
+                    # Complexity comparison
+                    st.subheader("🔍 Complexity Comparison")
+                    
+                    orig_complexity = original_quality['complexity']
+                    summ_complexity = summary_quality['complexity']
+                    
+                    # Create comparison chart data
+                    comparison_data = {
+                        'Metric': ['Avg Sentence Length', 'Avg Word Length', 'Complex Words Ratio', 'Lexical Diversity'],
+                        'Original': [
+                            orig_complexity['avg_sentence_length'],
+                            orig_complexity['avg_word_length'],
+                            orig_complexity['complex_words_ratio'] * 100,
+                            orig_complexity['lexical_diversity'] * 100
+                        ],
+                        'Summary': [
+                            summ_complexity['avg_sentence_length'],
+                            summ_complexity['avg_word_length'],
+                            summ_complexity['complex_words_ratio'] * 100,
+                            summ_complexity['lexical_diversity'] * 100
+                        ]
+                    }
+                    
+                    # Display comparison table
+                    for i, metric in enumerate(comparison_data['Metric']):
+                        orig_val = comparison_data['Original'][i]
+                        summ_val = comparison_data['Summary'][i]
+                        
+                        col1, col2, col3 = st.columns([1, 1, 1])
+                        
+                        with col1:
+                            st.write(f"**{metric}**")
+                        with col2:
+                            if i < 2:  # Length metrics
+                                st.write(f"{orig_val:.1f} → {summ_val:.1f}")
+                            else:  # Percentage metrics
+                                st.write(f"{orig_val:.1f}% → {summ_val:.1f}%")
+                        with col3:
+                            diff = summ_val - orig_val
+                            if abs(diff) < 0.1:
+                                st.write("📊 Similar")
+                            elif diff > 0:
+                                st.write("📈 Higher")
+                            else:
+                                st.write("📉 Lower")
             
             # Export section
             st.header("💾 Export Options")
