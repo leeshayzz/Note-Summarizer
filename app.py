@@ -77,6 +77,115 @@ def highlight_sentences(text, important_sentences):
             )
     return highlighted_text
 
+def process_batch_files(files, summarization_method, algorithm, summary_length, include_keywords, include_quality):
+    """Process multiple files in batch"""
+    if 'batch_results' not in st.session_state:
+        st.session_state.batch_results = []
+    
+    # Clear previous results
+    st.session_state.batch_results = []
+    
+    # Initialize components
+    file_parser = FileParser()
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+    
+    total_files = len(files)
+    
+    for i, file in enumerate(files):
+        try:
+            # Update progress
+            progress = (i + 1) / total_files
+            progress_bar.progress(progress)
+            status_text.text(f"Processing {file.name} ({i+1}/{total_files})...")
+            
+            # Parse file
+            text_content = file_parser.parse_file(file)
+            
+            if not text_content.strip():
+                st.session_state.batch_results.append({
+                    'filename': file.name,
+                    'status': 'error',
+                    'error': 'No readable text found in file'
+                })
+                continue
+            
+            # Generate summary
+            if "Basic" in summarization_method:
+                summarizer = TextSummarizer()
+                summary, important_sentences = summarizer.summarize(text_content, summary_ratio=summary_length)
+            else:
+                advanced_summarizer = AbstractiveSummarizer()
+                algorithm_mapping = {
+                    "Auto-select": "auto",
+                    "TextRank": "textrank", 
+                    "Centroid-based": "centroid"
+                }
+                selected_algorithm = algorithm_mapping.get(algorithm, "auto")
+                summary, important_sentences = advanced_summarizer.summarize(
+                    text_content,
+                    summary_ratio=summary_length,
+                    algorithm=selected_algorithm
+                )
+            
+            # Prepare result data
+            result = {
+                'filename': file.name,
+                'status': 'success',
+                'original_text': text_content,
+                'summary': summary,
+                'important_sentences': important_sentences,
+                'stats': {
+                    'original_words': len(text_content.split()),
+                    'summary_words': len(summary.split()),
+                    'compression_ratio': len(summary.split()) / len(text_content.split()) * 100 if len(text_content.split()) > 0 else 0
+                }
+            }
+            
+            # Add keyword analysis if requested
+            if include_keywords:
+                try:
+                    keyword_analyzer = KeywordAnalyzer()
+                    keyword_analysis = keyword_analyzer.analyze_text(text_content, num_keywords=5, num_topics=2)
+                    result['keywords'] = keyword_analysis
+                except Exception as e:
+                    result['keywords'] = {'error': str(e)}
+            
+            # Add quality analysis if requested
+            if include_quality:
+                try:
+                    quality_analyzer = QualityMetrics()
+                    original_quality = quality_analyzer.analyze_text_quality(text_content, is_summary=False)
+                    summary_quality = quality_analyzer.analyze_text_quality(summary, is_summary=True, original_text=text_content)
+                    result['quality'] = {
+                        'original': original_quality,
+                        'summary': summary_quality
+                    }
+                except Exception as e:
+                    result['quality'] = {'error': str(e)}
+            
+            st.session_state.batch_results.append(result)
+            
+        except Exception as e:
+            st.session_state.batch_results.append({
+                'filename': file.name,
+                'status': 'error',
+                'error': str(e)
+            })
+    
+    # Complete processing
+    progress_bar.progress(1.0)
+    status_text.text(f"Completed processing {total_files} files!")
+    
+    # Show success message
+    successful_files = len([r for r in st.session_state.batch_results if r['status'] == 'success'])
+    failed_files = total_files - successful_files
+    
+    if failed_files == 0:
+        st.success(f"✅ Successfully processed all {total_files} files!")
+    else:
+        st.warning(f"⚠️ Processed {successful_files} files successfully, {failed_files} failed.")
+
 def main():
     st.set_page_config(
         page_title="AI Note Summarizer",
@@ -104,11 +213,26 @@ def main():
     # Input section
     st.header("📄 Input Text")
     
-    # Create two columns for input options
-    col1, col2 = st.columns([1, 1])
+    # Processing mode selection
+    processing_mode = st.radio(
+        "Processing Mode",
+        options=["Single Document", "Batch Processing"],
+        index=0,
+        help="Choose between processing one document or multiple documents at once"
+    )
+    
+    if processing_mode == "Single Document":
+        # Create two columns for input options
+        col1, col2 = st.columns([1, 1])
+    else:
+        # For batch processing, use full width
+        col1, col2 = st.columns([1, 0.01])  # Make col2 very small
     
     with col1:
-        st.subheader("Upload Document")
+        if processing_mode == "Single Document":
+            st.subheader("Upload Document")
+        else:
+            st.subheader("Upload Multiple Documents")
         
         # Initialize file parser
         file_parser = FileParser()
@@ -118,13 +242,22 @@ def main():
         # Create help text with supported formats
         help_text = "Supported formats:\n" + "\n".join([f"• {ext.upper()}: {desc}" for ext, desc in format_descriptions.items()])
         
-        uploaded_file = st.file_uploader(
-            "Choose a document file",
-            type=supported_formats,
-            help=help_text
-        )
+        if processing_mode == "Single Document":
+            uploaded_file = st.file_uploader(
+                "Choose a document file",
+                type=supported_formats,
+                help=help_text
+            )
+        else:
+            uploaded_files = st.file_uploader(
+                "Choose multiple document files",
+                type=supported_formats,
+                accept_multiple_files=True,
+                help=help_text + "\n\nYou can select multiple files for batch processing."
+            )
         
-        if uploaded_file is not None:
+        # Handle single file upload
+        if processing_mode == "Single Document" and uploaded_file is not None:
             # Create a unique identifier for the file to prevent reprocessing on reruns
             file_id = f"{uploaded_file.name}_{uploaded_file.size}"
             
@@ -162,21 +295,34 @@ def main():
                     file_info += f"\n- Word count: ~{len(st.session_state.text_content.split()):,} words"
                     
                     st.info(file_info)
+        
+        # Handle batch file upload
+        elif processing_mode == "Batch Processing" and uploaded_files:
+            st.info(f"**{len(uploaded_files)} files selected** for batch processing")
+            
+            # Show list of selected files
+            for i, file in enumerate(uploaded_files):
+                file_type = file.name.split('.')[-1].upper()
+                st.write(f"{i+1}. **{file.name}** ({file_type}) - {file.size:,} bytes")
+            
+            # Store files in session state for processing
+            st.session_state.batch_files = uploaded_files
     
     with col2:
-        st.subheader("Paste Text")
-        pasted_text = st.text_area(
-            "Or paste your text here:",
-            height=200,
-            placeholder="Paste your text content here...",
-            help="You can paste text directly instead of uploading a file"
-        )
-        
-        if pasted_text:
-            st.session_state.text_content = pasted_text
+        if processing_mode == "Single Document":
+            st.subheader("Paste Text")
+            pasted_text = st.text_area(
+                "Or paste your text here:",
+                height=200,
+                placeholder="Paste your text content here...",
+                help="You can paste text directly instead of uploading a file"
+            )
+            
+            if pasted_text:
+                st.session_state.text_content = pasted_text
     
     # Processing section
-    if st.session_state.text_content:
+    if processing_mode == "Single Document" and st.session_state.text_content:
         st.header("⚙️ Summarization Settings")
         
         # Summarization method selection
@@ -642,8 +788,193 @@ def main():
                 except Exception as e:
                     st.error(f"Error generating PDF: {str(e)}")
     
+    # Batch Processing Section
+    elif processing_mode == "Batch Processing" and uploaded_files:
+        st.header("⚙️ Batch Processing Settings")
+        
+        # Summarization method selection
+        batch_summarization_method = st.selectbox(
+            "Summarization Method",
+            options=["Extractive (Basic)", "Extractive (Advanced)"],
+            index=1,
+            key="batch_method",
+            help="Choose between basic extractive summarization or advanced algorithms"
+        )
+        
+        # Algorithm selection for advanced method
+        batch_algorithm = "Auto-select"  # Default value
+        if "Advanced" in batch_summarization_method:
+            batch_algorithm = st.selectbox(
+                "Algorithm",
+                options=["Auto-select", "TextRank", "Centroid-based"],
+                index=0,
+                key="batch_algorithm",
+                help="Choose the summarization algorithm (Auto-select adapts to text characteristics)"
+            )
+        
+        # Summary length slider
+        batch_summary_length = st.slider(
+            "Summary Length",
+            min_value=0.1,
+            max_value=0.5,
+            value=0.3,
+            step=0.05,
+            format="%.0f%%",
+            key="batch_length",
+            help="Select what percentage of the original text to include in the summary"
+        )
+        
+        # Convert to percentage for display
+        batch_summary_percentage = int(batch_summary_length * 100)
+        st.write(f"Summary will contain approximately **{batch_summary_percentage}%** of the original text")
+        
+        # Processing options
+        col1, col2 = st.columns([1, 1])
+        with col1:
+            include_keywords = st.checkbox("Include keyword analysis", value=True, key="batch_keywords")
+        with col2:
+            include_quality = st.checkbox("Include quality metrics", value=True, key="batch_quality")
+        
+        # Batch process button
+        if st.button("🔄 Process All Documents", type="primary"):
+            process_batch_files(
+                uploaded_files,
+                batch_summarization_method,
+                batch_algorithm,
+                batch_summary_length,
+                include_keywords,
+                include_quality
+            )
+        
+        # Display batch results
+        if hasattr(st.session_state, 'batch_results') and st.session_state.batch_results:
+            st.header("📊 Batch Processing Results")
+            
+            # Summary statistics
+            total_files = len(st.session_state.batch_results)
+            successful_files = len([r for r in st.session_state.batch_results if r['status'] == 'success'])
+            failed_files = total_files - successful_files
+            
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Total Files", total_files)
+            with col2:
+                st.metric("Successful", successful_files, delta=f"{successful_files/total_files*100:.1f}%")
+            with col3:
+                st.metric("Failed", failed_files, delta=f"-{failed_files/total_files*100:.1f}%" if failed_files > 0 else "0%")
+            
+            # File results
+            for i, result in enumerate(st.session_state.batch_results):
+                with st.expander(f"📄 {result['filename']} - {result['status'].title()}", expanded=False):
+                    if result['status'] == 'success':
+                        # Display summary and stats
+                        st.subheader("📝 Summary")
+                        st.text_area("", value=result['summary'], height=200, disabled=True, key=f"batch_summary_{i}")
+                        
+                        # Statistics
+                        stats = result['stats']
+                        stat_col1, stat_col2, stat_col3 = st.columns(3)
+                        with stat_col1:
+                            st.metric("Original Words", stats['original_words'])
+                        with stat_col2:
+                            st.metric("Summary Words", stats['summary_words'])
+                        with stat_col3:
+                            st.metric("Compression", f"{stats['compression_ratio']:.1f}%")
+                        
+                        # Keywords if available
+                        if 'keywords' in result and 'error' not in result['keywords']:
+                            st.subheader("🔑 Keywords")
+                            keywords = result['keywords']
+                            
+                            if keywords['tfidf_keywords']:
+                                st.write("**Top Keywords:**", ", ".join([kw[0] for kw in keywords['tfidf_keywords'][:10]]))
+                            
+                            if keywords['topic_words']:
+                                for j, topic in enumerate(keywords['topic_words']):
+                                    st.write(f"**Topic {j+1}:** {', '.join(topic)}")
+                        
+                        # Quality metrics if available
+                        if 'quality' in result and 'error' not in result['quality']:
+                            st.subheader("📈 Quality Metrics")
+                            quality = result['quality']
+                            
+                            if 'summary' in quality and 'summary_quality' in quality['summary']:
+                                sq = quality['summary']['summary_quality']
+                                qual_col1, qual_col2 = st.columns(2)
+                                with qual_col1:
+                                    st.metric("Content Preservation", f"{sq['content_preservation']:.1%}")
+                                with qual_col2:
+                                    st.metric("Word Coverage", f"{sq['word_coverage']:.1%}")
+                        
+                        # Export options for individual file
+                        st.subheader("💾 Export")
+                        download_col1, download_col2 = st.columns(2)
+                        with download_col1:
+                            st.download_button(
+                                "📄 Download Summary",
+                                data=result['summary'],
+                                file_name=f"{result['filename']}_summary.txt",
+                                mime="text/plain",
+                                key=f"download_txt_{i}"
+                            )
+                        
+                    else:
+                        # Display error
+                        st.error(f"Error: {result['error']}")
+            
+            # Bulk export options
+            st.header("📦 Bulk Export")
+            bulk_col1, bulk_col2 = st.columns(2)
+            
+            with bulk_col1:
+                # Export all summaries as one text file
+                all_summaries = []
+                for result in st.session_state.batch_results:
+                    if result['status'] == 'success':
+                        all_summaries.append(f"=== {result['filename']} ===\n{result['summary']}\n\n")
+                
+                if all_summaries:
+                    combined_text = "".join(all_summaries)
+                    st.download_button(
+                        "📄 Download All Summaries",
+                        data=combined_text,
+                        file_name="batch_summaries.txt",
+                        mime="text/plain"
+                    )
+            
+            with bulk_col2:
+                # Export processing report
+                if st.session_state.batch_results:
+                    report_lines = ["Batch Processing Report", "=" * 25, ""]
+                    report_lines.append(f"Total files processed: {total_files}")
+                    report_lines.append(f"Successful: {successful_files}")
+                    report_lines.append(f"Failed: {failed_files}")
+                    report_lines.append("")
+                    
+                    for result in st.session_state.batch_results:
+                        if result['status'] == 'success':
+                            stats = result['stats']
+                            report_lines.append(f"✅ {result['filename']}")
+                            report_lines.append(f"   Original: {stats['original_words']} words")
+                            report_lines.append(f"   Summary: {stats['summary_words']} words")
+                            report_lines.append(f"   Compression: {stats['compression_ratio']:.1f}%")
+                        else:
+                            report_lines.append(f"❌ {result['filename']}: {result['error']}")
+                        report_lines.append("")
+                    
+                    report_text = "\n".join(report_lines)
+                    st.download_button(
+                        "📊 Download Processing Report",
+                        data=report_text,
+                        file_name="batch_processing_report.txt",
+                        mime="text/plain"
+                    )
+    
     else:
-        st.info("👆 Please upload a text file or paste some content to get started!")
+        if processing_mode == "Single Document":
+            st.info("👆 Please upload a text file or paste some content to get started!")
+        else:
+            st.info("👆 Please upload multiple documents to start batch processing!")
     
     # Footer
     st.markdown("---")
