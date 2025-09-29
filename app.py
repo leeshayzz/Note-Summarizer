@@ -981,7 +981,7 @@ def main():
     st.markdown(
         """
         <div style='text-align: center; color: #666666; font-size: 14px;'>
-            Built with ❤️ using Streamlit | AI Note Summarizer
+            Made by Aleesha "Cherry" Shakeel
         </div>
         """,
         unsafe_allow_html=True
